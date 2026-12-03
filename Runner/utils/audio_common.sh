@@ -60,7 +60,8 @@ check_audio_daemon() {
 # ---------- Assets / clips ----------
 # Resolve clip path for legacy matrix mode (formats × durations)
 # Returns: clip path on stdout, 0=success, 1=no clip found
-# Fallback: If hardcoded clip missing, uses first available .wav file
+# Fallback: If hardcoded clip missing, uses first available .wav file outside
+# playback_config11-31, or the first .wav file when only those exist
 resolve_clip() {
   fmt="$1"; dur="$2"
   base="${AUDIO_CLIPS_BASE_DIR:-AudioClips}"
@@ -75,7 +76,8 @@ resolve_clip() {
       fi
       
       # Fallback: discover first available clip
-      first_clip="$(find "$base" -maxdepth 1 -name "*.wav" -type f 2>/dev/null | head -n1)"
+      # A clip of playback_config11-31 is used only when no other clip exists.
+      first_clip="$(find "$base" -maxdepth 1 -name "*.wav" -type f 2>/dev/null | audio_playback_config_first_path)"
       if [ -n "$first_clip" ] && [ -f "$first_clip" ]; then
         log_info "Using legacy matrix mode. Using fallback: $(basename "$first_clip")" >&2
         printf '%s\n' "$first_clip"
@@ -3303,6 +3305,10 @@ audio_check_clips_available() {
 # ---------- New Clip Discovery Functions (for 20-clip enhancement) ----------
 
 # ---------- Config Mapping ----------
+# The runners resolve playback_configN through audio_playback_config_table
+# (validate_clip_name). The list below documents map_config_to_testcase, which
+# no runner calls.
+#
 # Provides stable, deterministic mapping from playback_config1-playback_config10 to specific
 # audio format test cases. This ensures reproducible test coverage across
 # different systems and releases.
@@ -3365,6 +3371,122 @@ map_config_to_testcase() {
     10) printf 'play_48KHz_8b_2ch\n' ;;
     *) return 1 ;;
   esac
+  return 0
+}
+
+# audio_playback_config_table
+# Print the playback_configN table, one "N basename" line per entry. Entries
+# 1-10 are the AudioClips v1.1 clips in their sorted order, entries 11-30 the
+# additional clips in their sorted order, entry 31 the 768 kHz clip. No
+# arguments, always returns 0.
+audio_playback_config_table() {
+  printf '%s\n' \
+    '1 yesterday_16KHz_30s_16b_2ch.wav' \
+    '2 yesterday_16KHz_30s_8b_6ch.wav' \
+    '3 yesterday_22.050KHz_30s_8b_1ch.wav' \
+    '4 yesterday_24KHz_30s_24b_6ch.wav' \
+    '5 yesterday_24KHz_30s_32b_1ch.wav' \
+    '6 yesterday_32KHz_30s_16b_2ch.wav' \
+    '7 yesterday_32KHz_30s_8b_8ch.wav' \
+    '8 yesterday_44.1KHz_30s_16b_1ch.wav' \
+    '9 yesterday_48KHz_30s_8b_2ch.wav' \
+    '10 yesterday_8KHz_30s_8b_1ch.wav' \
+    '11 yesterday_16KHz_30s_24b_8ch.wav' \
+    '12 yesterday_176.4KHz_30s_24b_1ch.wav' \
+    '13 yesterday_176.4KHz_30s_8b_2ch.wav' \
+    '14 yesterday_192KHz_30s_24b_1ch.wav' \
+    '15 yesterday_192KHz_30s_8b_2ch.wav' \
+    '16 yesterday_22.050KHz_30s_16b_2ch.wav' \
+    '17 yesterday_22.050KHz_30s_32b_6ch.wav' \
+    '18 yesterday_22.050KHz_30s_32b_8ch.wav' \
+    '19 yesterday_24KHz_30s_16b_8ch.wav' \
+    '20 yesterday_352.8KHz_30s_16b_1ch.wav' \
+    '21 yesterday_352.8KHz_30s_8b_2ch.wav' \
+    '22 yesterday_384KHz_30s_8b_1ch.wav' \
+    '23 yesterday_44.1KHz_30s_8b_2ch.wav' \
+    '24 yesterday_48KHz_30s_16b_1ch.wav' \
+    '25 yesterday_88.2KHz_30s_32b_2ch.wav' \
+    '26 yesterday_88.2KHz_30s_8b_1ch.wav' \
+    '27 yesterday_8KHz_30s_16b_6ch.wav' \
+    '28 yesterday_8KHz_30s_24b_2ch.wav' \
+    '29 yesterday_96KHz_30s_16b_1ch.wav' \
+    '30 yesterday_96KHz_30s_8b_2ch.wav' \
+    '31 yesterday_768KHz_30s_16b_2ch.wav'
+}
+
+# audio_playback_config_clip <N>
+# Print the clip basename that the table assigns to playback_configN. N is a
+# decimal number and may carry leading zeros. Returns 1 when the table has no
+# entry N.
+audio_playback_config_clip() {
+  case "$1" in
+    ''|*[!0-9]*)
+      return 1
+      ;;
+  esac
+  # Strip leading zeros first: BusyBox awk 1.35 and older read "010" as octal.
+  apcc_n="$(printf '%s' "$1" | sed -n 's/^0*\([0-9][0-9]*\)$/\1/p')"
+  audio_playback_config_table |
+    awk -v apcc_n="$apcc_n" '$1 == apcc_n + 0 { print $2; found = 1; exit } END { exit !found }'
+}
+
+# audio_playback_config_number <basename>
+# Print N when the table assigns <basename> to playback_configN. The name
+# reaches awk through the environment, so backslashes stay literal. Returns 1
+# for a basename outside the table.
+audio_playback_config_number() {
+  audio_playback_config_table |
+    APCN_CLIP="$1" awk '$2 == ENVIRON["APCN_CLIP"] { print $1; found = 1; exit } END { exit !found }'
+}
+
+# audio_playback_config_any_held <inventory>
+# Return 0 when the whitespace-separated basenames of <inventory> include a
+# clip that the playback_configN table names (a table clip set), else 1. The
+# names reach awk through the environment, so backslashes stay literal.
+audio_playback_config_any_held() {
+  audio_playback_config_table |
+    APCAH_CLIPS="$1" awk 'BEGIN { n = split(ENVIRON["APCAH_CLIPS"], c, /[ \t\n]+/)
+      for (i = 1; i <= n; i++) if (c[i] != "") held[c[i]] = 1 }
+      ($2 in held) { found = 1; exit } END { exit !found }'
+}
+
+# audio_playback_config_alias <basename> <position> <inventory>
+# Print the playback_configN selector that validate_clip_name resolves to
+# <basename>: its table entry, else, in a custom clip set (no table clip in
+# the sorted <inventory>), its 1-based <position>. Prints nothing when no
+# playback_configN selects <basename>. Always returns 0.
+audio_playback_config_alias() {
+  if apca_number="$(audio_playback_config_number "$1")"; then
+    printf 'playback_config%s\n' "$apca_number"
+    return 0
+  fi
+  if audio_playback_config_any_held "$3"; then
+    return 0
+  fi
+  printf 'playback_config%s\n' "$2"
+}
+
+# audio_playback_config_first_path
+# Read clip paths, one per line, on stdin. Print the first path whose basename
+# is not a table clip of playback_config11-31, else the first path, so those
+# clips never displace another clip. Prints nothing for empty input. Always
+# returns 0.
+audio_playback_config_first_path() {
+  apcfp_first=""
+  while IFS= read -r apcfp_path; do
+    if [ -z "$apcfp_first" ]; then
+      apcfp_first="$apcfp_path"
+    fi
+    if apcfp_number="$(audio_playback_config_number "${apcfp_path##*/}")" &&
+       [ "$apcfp_number" -gt 10 ]; then
+      continue
+    fi
+    printf '%s\n' "$apcfp_path"
+    return 0
+  done
+  if [ -n "$apcfp_first" ]; then
+    printf '%s\n' "$apcfp_first"
+  fi
   return 0
 }
 
@@ -3522,6 +3644,17 @@ validate_clip_name() {
   esac
   
   if [ -n "$config_num" ]; then
+    # The table clip of playback_configN is used when the directory holds it,
+    # otherwise, in a custom clip set, N selects the N-th sorted clip below.
+    if vcn_table_clip="$(audio_playback_config_clip "$config_num")"; then
+      for clip in $available_clips; do
+        if [ "$clip" = "$vcn_table_clip" ]; then
+          printf '%s\n' "$clip"
+          return 0
+        fi
+      done
+    fi
+
     # Generic config name - map to clip by index (1-based)
     # Count total clips first using POSIX-compliant approach
     # shellcheck disable=SC2086 # Intentional field splitting of generated key=value triplet.
@@ -3531,6 +3664,16 @@ validate_clip_name() {
     # Validate config number is positive and within range
     if [ "$config_num" -le 0 ] 2>/dev/null || [ "$config_num" -gt "$idx" ] 2>/dev/null; then
       log_error "Invalid config number: $requested_name. Available range: Config1 to Config$idx. Please check again." >&2
+      return 1
+    fi
+    # In a table clip set N selects only its table clip: a missing table clip
+    # is not replaced by the N-th clip.
+    if audio_playback_config_any_held "$available_clips"; then
+      if [ -n "$vcn_table_clip" ]; then
+        log_error "Clip not found: $requested_name selects $vcn_table_clip, which is not in the clips directory." >&2
+      else
+        log_error "Invalid config number: $requested_name is not in the playback_configN table." >&2
+      fi
       return 1
     fi
     
@@ -3667,14 +3810,16 @@ audio_validate_clip_selectors() {
 }
 
 # audio_log_clip_inventory <newline-separated-filenames>
-# Log available runtime filenames, index aliases and parsed semantic selectors
-# to stderr. Unparseable names remain selectable by exact basename or index.
+# Log available runtime filenames, their playback_configN aliases and parsed
+# semantic selectors to stderr. Unparseable names remain selectable by exact
+# basename or by the listed playback_configN alias.
 audio_log_clip_inventory() {
   alci_index=0
   for alci_clip in $1; do
     alci_index=$((alci_index + 1))
     alci_name="$(generate_clip_testcase_name "$alci_clip" 2>/dev/null || true)"
-    log_info "Available clip: playback_config$alci_index filename='$alci_clip' semantic='${alci_name:-unavailable}'" >&2
+    alci_config="$(audio_playback_config_alias "$alci_clip" "$alci_index" "$1")"
+    log_info "Available clip: ${alci_config:+$alci_config }filename='$alci_clip' semantic='${alci_name:-unavailable}'" >&2
   done
 }
 
@@ -3757,6 +3902,7 @@ discover_record_configs() {
 # Get recording parameters for a specific config
 # Input: config_name (e.g., record_config1, record_config01, record_8KHz_1ch)
 # Output: "rate channels" (e.g., "8000 1")
+# record_config21 (record_48KHz_2ch_S32_LE) adds the format: "48000 2 S32_LE"
 # Returns: 0=success, 1=invalid config
 get_record_config_params() {
   config_name="$1"
@@ -3786,9 +3932,22 @@ get_record_config_params() {
     record_config5|record_32KHz_2ch)     printf '%s\n' "32000 2" ;;
     record_config6|record_44.1KHz_2ch)   printf '%s\n' "44100 2" ;;
     record_config7|record_48KHz_2ch)     printf '%s\n' "48000 2" ;;
-    record_config8|record_48KHz_6ch)     printf '%s\n' "48000 6" ;;
+    record_config8)                      printf '%s\n' "48000 1" ;;
+    record_48KHz_6ch)                    printf '%s\n' "48000 6" ;;
     record_config9|record_96KHz_2ch)     printf '%s\n' "96000 2" ;;
-    record_config10|record_96KHz_6ch)    printf '%s\n' "96000 6" ;;
+    record_config10|record_96KHz_1ch)    printf '%s\n' "96000 1" ;;
+    record_96KHz_6ch)                    printf '%s\n' "96000 6" ;;
+    record_config11|record_22.05KHz_2ch) printf '%s\n' "22050 2" ;;
+    record_config12|record_32KHz_1ch)    printf '%s\n' "32000 1" ;;
+    record_config13|record_44.1KHz_1ch)  printf '%s\n' "44100 1" ;;
+    record_config14|record_88.2KHz_2ch)  printf '%s\n' "88200 2" ;;
+    record_config15|record_176.4KHz_2ch) printf '%s\n' "176400 2" ;;
+    record_config16|record_192KHz_1ch)   printf '%s\n' "192000 1" ;;
+    record_config17|record_192KHz_2ch)   printf '%s\n' "192000 2" ;;
+    record_config18|record_352.8KHz_1ch) printf '%s\n' "352800 1" ;;
+    record_config19|record_384KHz_1ch)   printf '%s\n' "384000 1" ;;
+    record_config20|record_384KHz_2ch)   printf '%s\n' "384000 2" ;;
+    record_config21|record_48KHz_2ch_S32_LE) printf '%s\n' "48000 2 S32_LE" ;;
     *) return 1 ;;
   esac
   return 0
@@ -3819,9 +3978,20 @@ generate_record_testcase_name() {
     record_config5)  printf '%s\n' "record_32KHz_2ch" ;;
     record_config6)  printf '%s\n' "record_44.1KHz_2ch" ;;
     record_config7)  printf '%s\n' "record_48KHz_2ch" ;;
-    record_config8)  printf '%s\n' "record_48KHz_6ch" ;;
+    record_config8)  printf '%s\n' "record_48KHz_1ch" ;;
     record_config9)  printf '%s\n' "record_96KHz_2ch" ;;
-    record_config10) printf '%s\n' "record_96KHz_6ch" ;;
+    record_config10) printf '%s\n' "record_96KHz_1ch" ;;
+    record_config11) printf '%s\n' "record_22.05KHz_2ch" ;;
+    record_config12) printf '%s\n' "record_32KHz_1ch" ;;
+    record_config13) printf '%s\n' "record_44.1KHz_1ch" ;;
+    record_config14) printf '%s\n' "record_88.2KHz_2ch" ;;
+    record_config15) printf '%s\n' "record_176.4KHz_2ch" ;;
+    record_config16) printf '%s\n' "record_192KHz_1ch" ;;
+    record_config17) printf '%s\n' "record_192KHz_2ch" ;;
+    record_config18) printf '%s\n' "record_352.8KHz_1ch" ;;
+    record_config19) printf '%s\n' "record_384KHz_1ch" ;;
+    record_config20) printf '%s\n' "record_384KHz_2ch" ;;
+    record_config21) printf '%s\n' "record_48KHz_2ch_S32_LE" ;;
     *) printf '%s\n' "$config_name" ;;  # Already descriptive or unknown
   esac
   return 0
@@ -3872,7 +4042,7 @@ validate_record_config_name() {
   fi
   
   log_error "Invalid record config name: $requested_name" >&2
-  log_error "Available configs: record_config1-record_config10, record_8KHz_1ch, record_16KHz_1ch, record_16KHz_2ch, record_24KHz_1ch, record_32KHz_2ch, record_44.1KHz_2ch, record_48KHz_1ch, record_48KHz_2ch, record_48KHz_6ch, record_96KHz_2ch, record_96KHz_6ch" >&2
+  log_error "Available configs: record_config1-record_config21, record_8KHz_1ch, record_16KHz_1ch, record_16KHz_2ch, record_22.05KHz_2ch, record_24KHz_1ch, record_32KHz_1ch, record_32KHz_2ch, record_44.1KHz_1ch, record_44.1KHz_2ch, record_48KHz_1ch, record_48KHz_2ch, record_48KHz_6ch, record_88.2KHz_2ch, record_96KHz_1ch, record_96KHz_2ch, record_96KHz_6ch, record_176.4KHz_2ch, record_192KHz_1ch, record_192KHz_2ch, record_352.8KHz_1ch, record_384KHz_1ch, record_384KHz_2ch, record_48KHz_2ch_S32_LE" >&2
   return 1
 }
 

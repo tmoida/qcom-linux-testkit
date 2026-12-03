@@ -161,7 +161,7 @@ Usage: $0 [options]
                          otherwise use the native/base stack.
                          Ubuntu reports SKIP because AudioReach is not enabled.
   --config-name "record_config1" # Test specific config(s) by name (space-separated)
-                                 # Also supports record_config1, record_config2, ..., record_config10
+                                 # Also supports record_config1, record_config2, ..., record_config21
                                  # Explicit mono DMIC case: record_48KHz_1ch
   --config-filter "48KHz" # Filter configs by pattern
   --res-suffix SUFFIX # Suffix for unique result file (e.g., "Config1")
@@ -1350,6 +1350,16 @@ if [ "$USE_CONFIG_DISCOVERY" = "true" ]; then
 
     rate="$(printf '%s' "$params" | awk '{print $1}')"
     channels="$(printf '%s' "$params" | awk '{print $2}')"
+    rec_format="$(printf '%s' "$params" | awk '{print $3}')"
+    if [ -z "$rec_format" ]; then
+      rec_format=S16_LE
+    fi
+    if [ "$rec_format" != S16_LE ] && [ "$AUDIO_BACKEND" != "alsa" ]; then
+      log_warn "Skipping $config: $rec_format capture needs the ALSA backend (backend=$AUDIO_BACKEND)"
+      echo "$case_name SKIP ($rec_format needs the ALSA backend)" >> "$LOGDIR/summary.txt"
+      skip=$((skip + 1))
+      continue
+    fi
 
     total=$((total + 1))
     case_log="$LOGDIR/${case_name}.log"
@@ -1408,9 +1418,9 @@ if [ "$USE_CONFIG_DISCOVERY" = "true" ]; then
         if [ "$AUDIO_BACKEND" = "alsa" ]; then
           secs_int="$(audio_parse_secs "$secs" 2>/dev/null || echo 0)"
           [ -z "$secs_int" ] && secs_int=0
-          log_info "[$case_name] exec: arecord -D \"$SRC_ID\" -f S16_LE -r $rate -c $channels -d $secs_int \"$record_user_out\""
+          log_info "[$case_name] exec: arecord -D \"$SRC_ID\" -f $rec_format -r $rate -c $channels -d $secs_int \"$record_user_out\""
           audio_run_with_timeout_as_test_user "$effective_timeout" \
-            arecord -D "$SRC_ID" -f S16_LE -r "$rate" -c "$channels" -d "$secs_int" "$record_user_out" >> "$logf" 2>&1
+            arecord -D "$SRC_ID" -f "$rec_format" -r "$rate" -c "$channels" -d "$secs_int" "$record_user_out" >> "$logf" 2>&1
           rc=$?
           bytes="$(audio_record_capture_size)"
 
@@ -1431,9 +1441,9 @@ if [ "$USE_CONFIG_DISCOVERY" = "true" ]; then
             fi
 
             audio_record_reset_capture_output
-            log_info "[$case_name] retry: arecord -D \"$alt_dev\" -f S16_LE -r $rate -c $channels -d $secs_int \"$record_user_out\""
+            log_info "[$case_name] retry: arecord -D \"$alt_dev\" -f $rec_format -r $rate -c $channels -d $secs_int \"$record_user_out\""
             audio_run_with_timeout_as_test_user "$effective_timeout" \
-              arecord -D "$alt_dev" -f S16_LE -r "$rate" -c "$channels" -d "$secs_int" "$record_user_out" >> "$logf" 2>&1
+              arecord -D "$alt_dev" -f "$rec_format" -r "$rate" -c "$channels" -d "$secs_int" "$record_user_out" >> "$logf" 2>&1
             rc=$?
             bytes="$(audio_record_capture_size)"
 
@@ -1446,7 +1456,9 @@ if [ "$USE_CONFIG_DISCOVERY" = "true" ]; then
               fi
             fi
 
-            if [ "$retry_fallback" -eq 1 ]; then
+            # The fallback records S16_LE by default, so it runs only for S16_LE
+            # configs; another format fails when hw: and plughw: refuse it.
+            if [ "$retry_fallback" -eq 1 ] && [ "$rec_format" = S16_LE ]; then
               for combo in \
                 "${AUDIO_ALSA_CAPTURE_FORMAT:-S16_LE} ${AUDIO_ALSA_CAPTURE_RATE:-48000} ${AUDIO_ALSA_CAPTURE_CHANNELS:-2}" \
                 "S16_LE 48000 2" \
