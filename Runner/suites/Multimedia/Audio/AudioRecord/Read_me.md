@@ -397,6 +397,71 @@ such a file (`invalid-bits-per-sample`).
 - record_config11-record_config20 add 22.05, 88.2, 176.4, 192, 352.8 and 384 KHz
 - record_config21: 48 KHz 2ch in S32_LE (ALSA backend only)
 
+## ALSA test definitions
+
+`Runner/suites/Multimedia/Audio/Alsa/` holds one LAVA definition per ALSA
+record test, numbered in format order (sample rate, channels, sample format).
+Each one records 10 seconds in the format of its config with one
+`--config-name record_configN`. Its params `AUDIO_BACKEND` (`alsa`) and
+`SOURCE_CHOICE` (`mic` for `AlsaHandset`, the handset microphone, or
+`headset-mic` for `AlsaHeadset`, the headset microphone) are passed as
+`--backend` and `--source`. The YAML steps run in the AudioRecord folder, so
+the result file `AudioRecord_<RES_SUFFIX>.res` is written there.
+
+| Definition | Config | Sample Rate | Channels | Format | Source |
+|------------|--------|-------------|----------|--------|--------|
+| `AudioRecord_AlsaHandset_01.yaml` | record_config1 | 8 KHz | 1ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_02.yaml` | record_config2 | 16 KHz | 1ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_03.yaml` | record_config5 | 32 KHz | 2ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_04.yaml` | record_config13 | 44.1 KHz | 1ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_05.yaml` | record_config7 | 48 KHz | 2ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_06.yaml` | record_config21 | 48 KHz | 2ch | S32_LE | mic |
+| `AudioRecord_AlsaHandset_07.yaml` | record_config9 | 96 KHz | 2ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_08.yaml` | record_config17 | 192 KHz | 2ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_09.yaml` | record_config18 | 352.8 KHz | 1ch | S16_LE | mic |
+| `AudioRecord_AlsaHandset_10.yaml` | record_config20 | 384 KHz | 2ch | S16_LE | mic |
+| `AudioRecord_AlsaHeadset_01.yaml` | record_config3 | 16 KHz | 2ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_02.yaml` | record_config11 | 22.05 KHz | 2ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_03.yaml` | record_config4 | 24 KHz | 1ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_04.yaml` | record_config12 | 32 KHz | 1ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_05.yaml` | record_config6 | 44.1 KHz | 2ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_06.yaml` | record_config21 | 48 KHz | 2ch | S32_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_07.yaml` | record_config14 | 88.2 KHz | 2ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_08.yaml` | record_config10 | 96 KHz | 1ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_09.yaml` | record_config15 | 176.4 KHz | 2ch | S16_LE | headset-mic |
+| `AudioRecord_AlsaHeadset_10.yaml` | record_config19 | 384 KHz | 1ch | S16_LE | headset-mic |
+
+With the ALSA backend requested (`--backend alsa`, as in these definitions,
+or `AUDIO_BACKEND=alsa`), a first `hw:` attempt that exits 0 but records a
+different rate or channel count (the nearest the hardware supports) is
+retried through `plughw:`, which converts to the request. Config mode also
+adds two checks to every loop that the WAV validation passed:
+
+- Capture format: a capture fallback that recorded a format, rate or channel
+  count other than requested reports FAIL.
+- Recorder output: error text (`ERROR`, `FAIL`, `NO SUCH`, `COMMAND NOT FOUND`,
+  any letter case) printed by the final `arecord` attempt reports FAIL. The
+  capture path is removed before the scan.
+
+Both checks log `AUDIO_VALIDATION scope=record policy=alsa-explicit
+check=capture-format|recorder-output status=PASS|FAIL`; a failed check also
+logs its reason. With `--source headset-mic`, once the headset-mic route is
+found, a run also logs `AUDIO_HEADSET_STATE` with `connected`, `not-connected`
+or `unknown`, read from the jack control that the UCM device declares; the
+state never changes the result.
+
+| Dependency | Result when it is missing |
+|------------|---------------------------|
+| Base image (no `audioreach` kernel module loaded) | FAIL: the AudioReach runtime requires the PipeWire backend |
+| Headset microphone: a UCM HiFi capture device for the headset-mic route | FAIL: the explicit source cannot be discovered and opened |
+| Microphone: a UCM HiFi capture device, else a capture device in the ALSA inventory | FAIL when neither is found |
+| `alsaucm` | Headset-mic definitions FAIL (no UCM route); mic definitions use the ALSA inventory |
+| `arecord` | FAIL |
+| Capture in the config format (S16_LE or S32_LE) at the requested rate and channel count, directly or through the `plughw:` retry | FAIL (capture format check or WAV validation) |
+| Headset plugged in (headset-mic definitions) | The test still runs. A codec that then delivers only zero samples fails the WAV validation (`all-zero-audio-payload`; the shell fallback reports `pcm-signal-validation-failed`) |
+| `amixer` (headset-mic definitions) | Headset state `unknown`; no effect on the result |
+| Free space for one capture (largest 15 MB: 384 KHz, 2ch, 10 seconds) | FAIL: the capture cannot be written |
+
 ## Prerequisites
 
 Ensure the following components are present in the target Yocto build:
@@ -486,6 +551,8 @@ Runner/
 └── suites/
     └── Multimedia/
         └── Audio/
+            ├── Alsa/
+            │   └── AudioRecord_Alsa*_NN.yaml
             └── AudioRecord/
                 ├── run.sh         
                 ├── Read_me.md
