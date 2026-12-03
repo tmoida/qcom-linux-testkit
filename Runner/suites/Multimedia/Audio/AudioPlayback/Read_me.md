@@ -363,6 +363,77 @@ directory.
 - Config01-Config10 (AudioClips v1.1): 8, 16, 22.05, 24, 32, 44.1 and 48 KHz; 8, 16, 24 and 32-bit; 1, 2, 6 and 8 channels
 - Config11-Config31 add 88.2, 96, 176.4, 192, 352.8, 384 and 768 KHz
 
+## ALSA test definitions
+
+`Runner/suites/Multimedia/Audio/Alsa/` holds one LAVA definition per ALSA
+playback test, numbered in format order (sample rate, bit depth, channels).
+Each one plays the clip of its `playback_configN` (column Config) from
+`/home/AudioClips`, once and at full length (`--timeout 0`). Its
+params `AUDIO_BACKEND` (`alsa`) and `SINK_CHOICE` (`speakers` for
+`AlsaHandset`, the speaker, or `headphones` for `AlsaHeadset`, the
+headphones) are passed as `--backend` and `--sink`. The YAML steps run in the
+AudioPlayback folder, so the result file `AudioPlayback_<RES_SUFFIX>.res` is
+written there.
+
+| Definition | Config | Sample Rate | Bit Rate | Channels | Sink |
+|------------|--------|-------------|----------|----------|------|
+| `AudioPlayback_AlsaHandset_01.yaml` | playback_config27 | 8 KHz | 16-bit | 6ch | speakers |
+| `AudioPlayback_AlsaHandset_02.yaml` | playback_config28 | 8 KHz | 24-bit | 2ch | speakers |
+| `AudioPlayback_AlsaHandset_03.yaml` | playback_config11 | 16 KHz | 24-bit | 8ch | speakers |
+| `AudioPlayback_AlsaHandset_04.yaml` | playback_config17 | 22.05 KHz | 32-bit | 6ch | speakers |
+| `AudioPlayback_AlsaHandset_05.yaml` | playback_config5 | 24 KHz | 32-bit | 1ch | speakers |
+| `AudioPlayback_AlsaHandset_06.yaml` | playback_config7 | 32 KHz | 8-bit | 8ch | speakers |
+| `AudioPlayback_AlsaHandset_07.yaml` | playback_config23 | 44.1 KHz | 8-bit | 2ch | speakers |
+| `AudioPlayback_AlsaHandset_08.yaml` | playback_config9 | 48 KHz | 8-bit | 2ch | speakers |
+| `AudioPlayback_AlsaHandset_09.yaml` | playback_config26 | 88.2 KHz | 8-bit | 1ch | speakers |
+| `AudioPlayback_AlsaHandset_10.yaml` | playback_config30 | 96 KHz | 8-bit | 2ch | speakers |
+| `AudioPlayback_AlsaHandset_11.yaml` | playback_config13 | 176.4 KHz | 8-bit | 2ch | speakers |
+| `AudioPlayback_AlsaHandset_12.yaml` | playback_config14 | 192 KHz | 24-bit | 1ch | speakers |
+| `AudioPlayback_AlsaHandset_13.yaml` | playback_config20 | 352.8 KHz | 16-bit | 1ch | speakers |
+| `AudioPlayback_AlsaHandset_14.yaml` | playback_config22 | 384 KHz | 8-bit | 1ch | speakers |
+| `AudioPlayback_AlsaHandset_15.yaml` | playback_config31 | 768 KHz | 16-bit | 2ch | speakers |
+| `AudioPlayback_AlsaHeadset_01.yaml` | playback_config10 | 8 KHz | 8-bit | 1ch | headphones |
+| `AudioPlayback_AlsaHeadset_02.yaml` | playback_config2 | 16 KHz | 8-bit | 6ch | headphones |
+| `AudioPlayback_AlsaHeadset_03.yaml` | playback_config1 | 16 KHz | 16-bit | 2ch | headphones |
+| `AudioPlayback_AlsaHeadset_04.yaml` | playback_config18 | 22.05 KHz | 32-bit | 8ch | headphones |
+| `AudioPlayback_AlsaHeadset_05.yaml` | playback_config19 | 24 KHz | 16-bit | 8ch | headphones |
+| `AudioPlayback_AlsaHeadset_06.yaml` | playback_config4 | 24 KHz | 24-bit | 6ch | headphones |
+| `AudioPlayback_AlsaHeadset_07.yaml` | playback_config6 | 32 KHz | 16-bit | 2ch | headphones |
+| `AudioPlayback_AlsaHeadset_08.yaml` | playback_config8 | 44.1 KHz | 16-bit | 1ch | headphones |
+| `AudioPlayback_AlsaHeadset_09.yaml` | playback_config24 | 48 KHz | 16-bit | 1ch | headphones |
+| `AudioPlayback_AlsaHeadset_10.yaml` | playback_config25 | 88.2 KHz | 32-bit | 2ch | headphones |
+| `AudioPlayback_AlsaHeadset_11.yaml` | playback_config29 | 96 KHz | 16-bit | 1ch | headphones |
+| `AudioPlayback_AlsaHeadset_12.yaml` | playback_config12 | 176.4 KHz | 24-bit | 1ch | headphones |
+| `AudioPlayback_AlsaHeadset_13.yaml` | playback_config15 | 192 KHz | 8-bit | 2ch | headphones |
+| `AudioPlayback_AlsaHeadset_14.yaml` | playback_config21 | 352.8 KHz | 8-bit | 2ch | headphones |
+| `AudioPlayback_AlsaHeadset_15.yaml` | playback_config31 | 768 KHz | 16-bit | 2ch | headphones |
+
+With the ALSA backend requested (`--backend alsa`, as in these definitions,
+or `AUDIO_BACKEND=alsa`), clip discovery mode adds two checks to every loop
+that the existing checks passed. The loop reports FAIL when `aplay` exits
+with a status other than 0 (a watchdog stop after enough playback is
+accepted, as in the playback execution check), or when `aplay` prints error
+text (`ERROR`, `FAIL`, `NO SUCH`, `COMMAND NOT FOUND`, any letter case) for
+that loop; the clip path is removed before the scan. The checks log
+`AUDIO_VALIDATION scope=playback-runtime policy=alsa-explicit
+check=player-exit|player-output status=PASS|FAIL`. With `--sink headphones`,
+once the headphone route is found, a run also logs `AUDIO_HEADSET_STATE` with
+`connected`, `not-connected` or `unknown`, read from the jack control that
+the UCM device declares; the state never changes the result.
+
+| Dependency | Result when it is missing |
+|------------|---------------------------|
+| Base image (no `audioreach` kernel module loaded) | FAIL: the AudioReach runtime requires the PipeWire backend |
+| Headphones: a UCM HiFi playback device for the headphones route | FAIL: the explicit sink cannot be discovered |
+| Speaker: a UCM HiFi playback device, else a playback device in the ALSA inventory | FAIL when neither is found |
+| `alsaucm` | Headphones definitions FAIL (no UCM route); speaker definitions use the ALSA inventory |
+| `aplay` | SKIP on Yocto images (the image-provided client is absent); on Debian, Ubuntu and CentOS the runner installs it and reports FAIL when that fails |
+| The definition's clip (the table clip of its `CLIP_NAMES`) in `/home/AudioClips` | SKIP: the requested clip assets are unavailable |
+| A valid WAV clip (not corrupt, empty, all-zero, short or mismatched) | FAIL: clip validation |
+| Headset plugged in (headphones definitions) | The test still runs; without a headset the audio is not heard |
+| `amixer` (headphones definitions) | Headset state `unknown`; no effect on the result |
+| A device tree that matches `EXPECTED_DT_COMPATIBLE`, when that parameter is set | FAIL: DT/FIT preflight |
+
 ## Prerequisites
 
 Yocto images must provide the following components. The suite does not change
@@ -525,6 +596,8 @@ Runner/
 └── suites/
     └── Multimedia/
         └── Audio/
+            ├── Alsa/
+            │   └── AudioPlayback_Alsa*_NN.yaml
             └── AudioPlayback/
                 ├── run.sh
                 ├── Read_me.md

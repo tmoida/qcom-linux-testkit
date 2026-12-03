@@ -1363,6 +1363,13 @@ else
   log_info "Watchdog/timeout: automatic per discovered clip, duration plus ${playback_timeout_grace}s grace"
 fi
 
+# The headset state is logged for information only when --backend alsa and
+# the headphones sink are requested explicitly; the test runs either way.
+if [ "$AUDIO_BACKEND_REQUESTED" = "alsa" ] && [ "$AUDIO_PLAYBACK_ROUTE_EXPLICIT" -eq 1 ] &&
+   [ "$SINK_CHOICE" = "headphones" ]; then
+  audio_log_headset_state playback
+fi
+
 # ------------- Test Execution (Matrix or Clip Discovery) -------------
 total=0
 pass=0
@@ -1484,8 +1491,11 @@ if [ "$USE_CLIP_DISCOVERY" = "true" ]; then
         rc=$?
       else
         log_info "[$case_name] exec: aplay -D \"$SINK_NAME\" \"$clip_path\""
+        alsa_scan_mark="$(audio_log_size "$logf")"
         audio_run_with_timeout_as_test_user "$effective_timeout" aplay -D "$SINK_NAME" "$clip_path" >>"$logf" 2>&1
         rc=$?
+        alsa_scan_end="$(audio_log_size "$logf")"
+        alsa_ok_before="$ok_runs"
       fi
 
       end_s="$(date +%s 2>/dev/null || echo 0)"
@@ -1559,6 +1569,32 @@ if [ "$USE_CLIP_DISCOVERY" = "true" ]; then
       else
         log_info "AUDIO_VALIDATION scope=playback-runtime policy=execution-evidence status=FAIL case=$case_name backend=$AUDIO_BACKEND rc=$rc elapsed_s=$last_elapsed"
         log_fail "[$case_name] loop $i FAILED (rc=$rc, ${last_elapsed}s) - see $logf"
+      fi
+
+      # With the ALSA backend requested (--backend alsa or AUDIO_BACKEND=alsa),
+      # aplay must exit 0, or stop at the watchdog after enough playback, and
+      # print no error text. These checks can only fail a loop that the checks
+      # above passed.
+      if [ "$AUDIO_BACKEND_REQUESTED" = "alsa" ] && [ "$ok_runs" -gt "$alsa_ok_before" ]; then
+        alsa_loop_failed=""
+        if [ "$rc" -ne 0 ] &&
+           ! { [ "$rc" -eq 124 ] && [ "$clip_dur_s" -gt 0 ] 2>/dev/null && [ "$last_elapsed" -ge "$clip_min_ok" ]; } &&
+           ! { [ "$rc" -eq 124 ] && [ "$dur_s" -gt 0 ] 2>/dev/null && [ "$last_elapsed" -ge "$min_ok" ]; }; then
+          alsa_loop_failed="aplay exit status $rc"
+          log_info "AUDIO_VALIDATION scope=playback-runtime policy=alsa-explicit check=player-exit status=FAIL reason=nonzero-exit case=$case_name backend=$AUDIO_BACKEND rc=$rc elapsed_s=$last_elapsed"
+        else
+          log_info "AUDIO_VALIDATION scope=playback-runtime policy=alsa-explicit check=player-exit status=PASS case=$case_name backend=$AUDIO_BACKEND rc=$rc elapsed_s=$last_elapsed"
+        fi
+        if alsa_scan_hit="$(audio_alsa_output_scan "$logf" "$alsa_scan_mark" "$alsa_scan_end" "$clip_path")"; then
+          log_info "AUDIO_VALIDATION scope=playback-runtime policy=alsa-explicit check=player-output status=PASS case=$case_name backend=$AUDIO_BACKEND"
+        else
+          alsa_loop_failed="${alsa_loop_failed:+$alsa_loop_failed, }aplay printed: $alsa_scan_hit"
+          log_info "AUDIO_VALIDATION scope=playback-runtime policy=alsa-explicit check=player-output status=FAIL reason=error-text case=$case_name backend=$AUDIO_BACKEND"
+        fi
+        if [ -n "$alsa_loop_failed" ]; then
+          ok_runs="$alsa_ok_before"
+          log_fail "[$case_name] loop $i FAILED the ALSA player checks ($alsa_loop_failed) - see $logf"
+        fi
       fi
 
       i=$((i + 1))
